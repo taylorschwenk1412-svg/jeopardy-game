@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Jeopardy Online</title>
+<style>
+body {
+  background: #080b20;
+  color: white;
+  font-family: Arial, sans-serif;
+  text-align: center;
+}
+h1 { color: #00eaff; }
+.board {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 10px;
+  max-width: 1000px;
+  margin: 30px auto;
+}
+.category, .question {
+  background: #17265b;
+  padding: 20px 5px;
+  border-radius: 10px;
+}
+.category { color: #00eaff; font-weight: bold; }
+.question {
+  font-size: 24px;
+  color: #ffcf40;
+  cursor: pointer;
+}
+.question:hover { background: #263d85; }
+.players {
+  display: flex;
+  justify-content: center;
+  gap: 20px;
+}
+.player {
+  background: #17265b;
+  padding: 15px;
+  border-radius: 10px;
+}
+</style>
+</head>
+<body>
+<h1>JEOPARDY ONLINE</h1>
+<p>Das große Quiz für 6 Spieler</p>
+
+<div class="players">
+  <div class="player">Team 1: René, Taylor, Jamal<br><span id="score1">0</span> Punkte</div>
+  <div class="player">Team 2: Sercan, Ergin, Albrim<br><span id="score2">0</span> Punkte</div>
+</div>
+
+<div class="board" id="board"></div>
+
+<script>
+const categories = [
+  "Allgemeinwissen",
+  "Gaming",
+  "Filme & Serien",
+  "Geschichte",
+  "Wissen"
+];
+
+const board = document.getElementById("board");
+
+categories.forEach(category => {
+  const div = document.createElement("div");
+  div.className = "category";
+  div.textContent = category;
+  board.appendChild(div);
+});
+
+for (let points of [100,200,300,400,500]) {
+  categories.forEach(() => {
+    const div = document.createElement("div");
+    div.className = "question";
+    div.textContent = points;
+    div.onclick = () => alert("Frage für " + points + " Punkte!");
+    board.appendChild(div);
+  });
+}
+</script>
+</body>
+</html>
