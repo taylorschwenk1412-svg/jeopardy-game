@@ -1,86 +1,231 @@
-<!DOCTYPE html>
-<html lang="de">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Jeopardy Online</title>
-<style>
-body {
-  background: #080b20;
-  color: white;
-  font-family: Arial, sans-serif;
-  text-align: center;
-}
-h1 { color: #00eaff; }
-.board {
-  display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  gap: 10px;
-  max-width: 1000px;
-  margin: 30px auto;
-}
-.category, .question {
-  background: #17265b;
-  padding: 20px 5px;
-  border-radius: 10px;
-}
-.category { color: #00eaff; font-weight: bold; }
-.question {
-  font-size: 24px;
-  color: #ffcf40;
-  cursor: pointer;
-}
-.question:hover { background: #263d85; }
-.players {
-  display: flex;
-  justify-content: center;
-  gap: 20px;
-}
-.player {
-  background: #17265b;
-  padding: 15px;
-  border-radius: 10px;
-}
-</style>
-</head>
-<body>
-<h1>JEOPARDY ONLINE</h1>
-<p>Das große Quiz für 6 Spieler</p>
 
-<div class="players">
-  <div class="player">Team 1: René, Taylor, Jamal<br><span id="score1">0</span> Punkte</div>
-  <div class="player">Team 2: Sercan, Ergin, Albrim<br><span id="score2">0</span> Punkte</div>
-</div>
+const express = require("express");
+const http = require("http");
+const { Server } = require("socket.io");
 
-<div class="board" id="board"></div>
+const app = express();
+const server = http.createServer(app);
+const io = new Server(server);
 
-<script>
-const categories = [
-  "Allgemeinwissen",
-  "Gaming",
-  "Filme & Serien",
-  "Geschichte",
-  "Wissen"
+app.use(express.static(__dirname));
+
+const ADMIN_PASSWORD =
+  process.env.ADMIN_PASSWORD || "JEOPARDY-2026";
+
+let teams = [
+  { id: "t1", name: "Team 1", score: 0, color: "#795cff" },
+  { id: "t2", name: "Team 2", score: 0, color: "#00b9a8" }
 ];
 
-const board = document.getElementById("board");
+let players = [];
+let question = {
+  text: "",
+  answer: "",
+  active: false,
+  revealed: false,
+  locked: false,
+  winner: null
+};
 
-categories.forEach(category => {
-  const div = document.createElement("div");
-  div.className = "category";
-  div.textContent = category;
-  board.appendChild(div);
+const admins = new Set();
+
+function sendState() {
+  const safePlayers = players.map(p => ({
+    id: p.id,
+    name: p.name,
+    teamId: p.teamId,
+    color: p.color,
+    online: p.online
+  }));
+
+  const publicQuestion = {
+    text: question.text,
+    active: question.active,
+    revealed: question.revealed,
+    locked: question.locked,
+    winner: question.winner
+  };
+
+  io.emit("gameState", {
+    teams,
+    players: safePlayers,
+    question: publicQuestion
+  });
+
+  // Die richtige Antwort wird ausschließlich an Admins gesendet.
+  for (const id of admins) {
+    io.to(id).emit("adminAnswer", question.answer);
+  }
+}
+
+io.on("connection", socket => {
+  socket.on("getState", () => {
+    socket.emit("gameState", {
+      teams,
+      players: players.map(p => ({
+        id: p.id,
+        name: p.name,
+        teamId: p.teamId,
+        color: p.color,
+        online: p.online
+      })),
+      question: {
+        text: question.text,
+        active: question.active,
+        revealed: question.revealed,
+        locked: question.locked,
+        winner: question.winner
+      }
+    });
+  });
+
+  socket.on("adminLogin", password => {
+    if (password === ADMIN_PASSWORD) {
+      admins.add(socket.id);
+      socket.emit("adminResult", true);
+      socket.emit("adminAnswer", question.answer);
+    } else {
+      socket.emit("adminResult", false);
+    }
+  });
+
+  socket.on("join", data => {
+    if (!data || !teams.some(t => t.id === data.teamId)) return;
+
+    const id = "p" + Math.random().toString(36).slice(2, 10);
+
+    const player = {
+      id,
+      name: String(data.name || "Spieler").slice(0, 24),
+      teamId: data.teamId,
+      color: teams.find(t => t.id === data.teamId).color,
+      online: true,
+      socketId: socket.id
+    };
+
+    players.push(player);
+    socket.data.playerId = id;
+    socket.emit("joined", id);
+    sendState();
+  });
+
+  socket.on("buzz", () => {
+    const player = players.find(p => p.id === socket.data.playerId);
+
+    if (!player || !question.active || question.locked) return;
+
+    question.locked = true;
+    question.winner = player.id;
+    sendState();
+  });
+
+  socket.on("adminAction", action => {
+    if (!admins.has(socket.id)) return;
+
+    if (action.type === "addTeam" && teams.length < 5) {
+      teams.push({
+        id: "t" + Math.random().toString(36).slice(2, 8),
+        name: "Neues Team",
+        score: 0,
+        color: ["#795cff", "#00b9a8", "#f06b9a", "#e59a32", "#4386e8"][teams.length]
+      });
+    }
+
+    if (action.type === "renameTeam") {
+      const t = teams.find(t => t.id === action.id);
+      if (t) t.name = String(action.name).slice(0, 24);
+    }
+
+    if (action.type === "removeTeam" && teams.length > 2) {
+      teams = teams.filter(t => t.id !== action.id);
+      players = players.filter(p => p.teamId !== action.id);
+    }
+
+    if (action.type === "addPlayer") {
+      if (teams.some(t => t.id === action.teamId)) {
+        players.push({
+          id: "p" + Math.random().toString(36).slice(2, 9),
+          name: String(action.name || "Spieler").slice(0, 24),
+          teamId: action.teamId,
+          color: action.color || "#795cff",
+          online: false,
+          socketId: null
+        });
+      }
+    }
+
+    if (action.type === "renamePlayer") {
+      const p = players.find(p => p.id === action.id);
+      if (p) p.name = String(action.name).slice(0, 24);
+    }
+
+    if (action.type === "movePlayer") {
+      const p = players.find(p => p.id === action.id);
+      if (p && teams.some(t => t.id === action.teamId)) {
+        p.teamId = action.teamId;
+      }
+    }
+
+    if (action.type === "removePlayer") {
+      players = players.filter(p => p.id !== action.id);
+    }
+
+    if (action.type === "startQuestion") {
+      question = {
+        text: String(action.text || "").slice(0, 500),
+        answer: String(action.answer || "").slice(0, 300),
+        active: true,
+        revealed: false,
+        locked: false,
+        winner: null
+      };
+    }
+
+    if (action.type === "revealAnswer") {
+      question.revealed = true;
+    }
+
+    if (action.type === "resetBuzzers") {
+      question.locked = false;
+      question.winner = null;
+    }
+
+    if (action.type === "endQuestion") {
+      question.active = false;
+    }
+
+    if (action.type === "score") {
+      const t = teams.find(t => t.id === action.id);
+      if (t) t.score = Math.max(0, t.score + Number(action.delta || 0));
+    }
+
+    if (action.type === "resetGame") {
+      teams.forEach(t => t.score = 0);
+      question = {
+        text: "",
+        answer: "",
+        active: false,
+        revealed: false,
+        locked: false,
+        winner: null
+      };
+    }
+
+    sendState();
+  });
+
+  socket.on("disconnect", () => {
+    admins.delete(socket.id);
+    const p = players.find(p => p.socketId === socket.id);
+    if (p) {
+      p.online = false;
+      p.socketId = null;
+      sendState();
+    }
+  });
 });
 
-for (let points of [100,200,300,400,500]) {
-  categories.forEach(() => {
-    const div = document.createElement("div");
-    div.className = "question";
-    div.textContent = points;
-    div.onclick = () => alert("Frage für " + points + " Punkte!");
-    board.appendChild(div);
-  });
-}
-</script>
-</body>
-</html>
+server.listen(process.env.PORT || 3000, () => {
+  console.log("Jeopardy läuft!");
+});
+
